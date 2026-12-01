@@ -58,9 +58,10 @@ includes them. So:
 - If a post cannot be sent, the run fails and the next one tries again.
   Re-running a failed run is safe, and "Run workflow" in the Actions tab
   starts a run without a push.
-- A run that starts less than 11 minutes after a deploy fails without
-  sending anything, since the site can still serve the old feed. Its error
-  says when to run the workflow again; otherwise the next run sends the posts.
+- A run that starts less than 11 minutes after a deploy sends and deploys
+  nothing, since the site can still serve the old feed. It ends green, with a
+  warning saying when to run the workflow again; otherwise the next run does
+  it. No email comes for it, so a post due that day waits for the next run.
 - GitHub pauses the daily run after 60 days without commits. To resume it,
   enable the workflow again in the Actions tab.
 

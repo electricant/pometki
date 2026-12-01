@@ -36,25 +36,27 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           # Always the latest master, also when re-running an older run:
           # built from an older commit, the feed would lack the posts that
           # went out since, and the next run would send them again
           ref: master
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       - name: Install dependencies
         run: pip install markdown
-      - name: Stop if the feed on the site may be out of date
+      - name: Check that the feed on the site is up to date
+        id: check
         # GitHub Pages serves files from a cache for up to 10 minutes. Within
         # 11 minutes of a deploy, the feed read from the site can still lack
-        # the posts just sent, which would then be sent again: fail, sending
-        # and deploying nothing. A deploy is a successful "Deploy to GitHub
-        # Pages" step in a run that ended in the last 11 minutes, or in an
-        # earlier attempt of this run.
+        # the posts just sent, which would then be sent again: end the run
+        # with a warning, sending and deploying nothing. A deploy is a
+        # successful "Deploy to GitHub Pages" step in a run that ended in the
+        # last 11 minutes, or in an earlier attempt of this run. If the check
+        # itself fails (GitHub API error), the run fails.
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -75,12 +77,13 @@ jobs:
             if [ "$safe" -gt "$(date +%s)" ]; then
               # Rounded up to the minute
               retry=$(date -u -d "@$(( (safe + 59) / 60 * 60 ))" +%H:%M)
-              echo "::error::The site was deployed less than 11 minutes ago and may still serve the old feed, so nothing was sent. Run the workflow again after $retry (UTC), or let the next run send the posts."
-              exit 1
+              echo "::warning::The site was deployed less than 11 minutes ago and may still serve the old feed, so nothing was sent or deployed. Run the workflow again after $retry (UTC), or let the next run do it."
+              echo "stale=true" >> "$GITHUB_OUTPUT"
             fi
           fi
       - name: Send new posts to Telegram and build the site
         id: publish
+        if: steps.check.outputs.stale != 'true'
         # If a post cannot be sent, the posts sent before it must still enter
         # the feed: go on and deploy, and fail at the end
         continue-on-error: true
@@ -90,14 +93,14 @@ jobs:
           # Keep the messages in order in the log
           PYTHONUNBUFFERED: "1"
         run: python3 build.py --publish
-      # Without _site/ the step above stopped before sending anything (feed
-      # unreadable, renamed post): deploy nothing
+      # Without _site/ the step above was skipped, or stopped before sending
+      # anything (feed unreadable, renamed post): deploy nothing
       - name: Set up Pages
         if: hashFiles('_site/feed.xml') != ''
-        uses: actions/configure-pages@v5
+        uses: actions/configure-pages@v6
       - name: Upload artifact
         if: hashFiles('_site/feed.xml') != ''
-        uses: actions/upload-pages-artifact@v3
+        uses: actions/upload-pages-artifact@v5
         with:
           path: "_site/"
           # One name per attempt: in a re-run, the artifact of the earlier
@@ -107,7 +110,7 @@ jobs:
       - name: Deploy to GitHub Pages
         id: deployment
         if: hashFiles('_site/feed.xml') != ''
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5
         with:
           artifact_name: github-pages-${{ github.run_attempt }}
       - name: Fail if posts were not sent
