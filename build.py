@@ -11,8 +11,9 @@ Usage:
   python3 build.py --check FILE.md ... check posts or drafts before publishing:
                                        print the Telegram text and its length
 
-Each published post is a file posts/YYYY-MM-DD-slug.md. The date is the day
-the post goes out: until then it is neither sent nor in the feed. Its first
+Each published post is a file posts/YYYY-MM-DD-slug.md, with "-" after the
+date and no other separator. The date is the day the post goes out: until
+then it is neither sent nor in the feed. Its first
 line is "# Title"; the rest is plain Markdown. Images live in images/ and are
 written as ![description](../images/photo.jpg): the relative path works both
 in the GitHub preview and when sending to Telegram. The first image of a post
@@ -158,13 +159,17 @@ def read_post(path, require_date=True):
     dated = re.fullmatch(r"\d{4}-\d{2}-\d{2}-.+", path.stem)
     if require_date and not dated:
         sys.exit(f"{path}: file name must start with the date YYYY-MM-DD-")
+    try:
+        date = datetime.date.fromisoformat(path.stem[:10]) if dated else None
+    except ValueError:
+        sys.exit(f"{path}: {path.stem[:10]} is not a valid date")
     first_line, _, body = path.read_text(encoding="utf-8").partition("\n")
     if not first_line.startswith("# "):
         sys.exit(f"{path}: first line must be '# Title'")
     return {
         "path": path,
         "slug": path.stem,
-        "date": datetime.date.fromisoformat(path.stem[:10]) if dated else None,
+        "date": date,
         "title": first_line[2:].strip(),
         "html": markdown.markdown(body, extensions=["fenced_code"]),
     }
@@ -226,7 +231,9 @@ class PostError(Exception):
 def send_to_telegram(path, check=False):
     """Send a post to Telegram. With check=True, only verify it: print the
     text and its length against the limit, and send nothing."""
-    post = read_post(path, require_date=not check)
+    # --check accepts drafts without a date, but not undated files in posts/
+    post = read_post(path, require_date=not check
+                     or pathlib.Path(path).parent.name == "posts")
     parser = TelegramHTML()
     parser.feed(post["html"])
     text = f"<b>{html.escape(post['title'], quote=False)}</b>\n\n{parser.text()}"

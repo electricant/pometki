@@ -11,6 +11,9 @@ Telegram channel <https://t.me/+pm5yqpHBmiFjYTI8>.
 - `drafts/`: work in progress, never published.
 - `posts/`: published posts, named `YYYY-MM-DD-slug.md`. The date is the day
   the post goes out; it is shown in the feed and sets the order of the posts.
+  The date must be followed by `-`, not by `_` or any other character: a file
+  in `posts/` named otherwise stops every run, without sending anything, until
+  it is renamed. `--check` reports it.
 - `images/`: pictures, referenced from posts as `../images/name.jpg`.
 - `build.py`: builds `_site/` (the feed and the images) and sends posts to
   Telegram.
@@ -69,7 +72,8 @@ includes them. So:
     DRY_RUN=1 python3 build.py --publish
 
 `python3 build.py` builds the posts whose date has come. `--check` works on
-drafts and published posts and never sends anything. `DRY_RUN=1` prints the
+drafts and published posts and never sends anything; for a file in `posts/`
+it also checks the name. `DRY_RUN=1` prints the
 full Telegram request instead of sending it; with `--publish` it reads the
 feed on the site and shows what a run would send now. Do not use `--post`
 without `DRY_RUN`: a post sent that way is not recorded in the feed, so the
