@@ -1,5 +1,7 @@
-# On every push to main: build the site, deploy it to GitHub Pages and
-# send to Telegram the posts that entered posts/ with this push.
+# On every push to master and every day at 05:58 UTC: send to Telegram the
+# posts in posts/ whose date has come and that have not gone out yet, then
+# build the site and deploy it to GitHub Pages. The feed on the site is the
+# record of the posts that have gone out (see publish() in build.py).
 name: Publish
 
 on:
@@ -7,8 +9,17 @@ on:
     branches: ["main", "master"]
     # A push that only touches drafts publishes nothing
     paths-ignore: ["drafts/**"]
+  schedule:
+    # In UTC: 06:58 in Rome in winter
+    - cron: "58 5 * * *"
+    # In UTC: 06:58 in Rome in summer
+    #- cron: "58 4 * * *"
+  # "Run workflow" button in the Actions tab, to try again without pushing
+  workflow_dispatch:
 
 permissions:
+  # To find recent deploys
+  actions: read
   contents: read
   pages: write
   id-token: write
@@ -27,44 +38,82 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
         with:
-          # Full history is needed to compare with the previous commit
-          fetch-depth: 0
+          # Always the latest master, also when re-running an older run:
+          # built from an older commit, the feed would lack the posts that
+          # went out since, and the next run would send them again
+          ref: master
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
       - name: Install dependencies
         run: pip install markdown
-      - name: Build site and feed
-        run: python3 build.py
-      - name: Set up Pages
-        uses: actions/configure-pages@v5
-      - name: Upload artifact
-        uses: actions/upload-pages-artifact@v3
-        with:
-          path: "_site/"
-      - name: Deploy to GitHub Pages
-        id: deployment
-        uses: actions/deploy-pages@v4
-      - name: Send new posts to Telegram
+      - name: Stop if the feed on the site may be out of date
+        # GitHub Pages serves files from a cache for up to 10 minutes. Within
+        # 11 minutes of a deploy, the feed read from the site can still lack
+        # the posts just sent, which would then be sent again: fail, sending
+        # and deploying nothing. A deploy is a successful "Deploy to GitHub
+        # Pages" step in a run that ended in the last 11 minutes, or in an
+        # earlier attempt of this run.
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          api="repos/$GITHUB_REPOSITORY/actions"
+          since=$(date -u -d "-11 min" +%Y-%m-%dT%H:%M:%SZ)
+          runs=$(gh api "$api/workflows/publish.yml/runs?status=completed&per_page=100" \
+            --jq ".workflow_runs[] | select(.updated_at > \"$since\") | .id")
+          deploys=""
+          for id in $runs $GITHUB_RUN_ID; do
+            deploys+=$(gh api "$api/runs/$id/jobs?filter=all" --jq '.jobs[].steps[]
+              | select(.name == "Deploy to GitHub Pages" and .conclusion == "success")
+              | .completed_at')$'\n'
+          done
+          last=$(sort <<< "$deploys" | tail -n 1)
+          if [ -n "$last" ]; then
+            safe=$(( $(date -d "$last" +%s) + 660 ))
+            if [ "$safe" -gt "$(date +%s)" ]; then
+              # Rounded up to the minute
+              retry=$(date -u -d "@$(( (safe + 59) / 60 * 60 ))" +%H:%M)
+              echo "::error::The site was deployed less than 11 minutes ago and may still serve the old feed, so nothing was sent. Run the workflow again after $retry (UTC), or let the next run send the posts."
+              exit 1
+            fi
+          fi
+      - name: Send new posts to Telegram and build the site
+        id: publish
+        # If a post cannot be sent, the posts sent before it must still enter
+        # the feed: go on and deploy, and fail at the end
+        continue-on-error: true
         env:
           TG_TOKEN: ${{ secrets.TG_TOKEN }}
           TG_CHAT: "-1004458468264"
-          BEFORE: ${{ github.event.before }}
+          # Keep the messages in order in the log
+          PYTHONUNBUFFERED: "1"
+        run: python3 build.py --publish
+      # Without _site/ the step above stopped before sending anything (feed
+      # unreadable, renamed post): deploy nothing
+      - name: Set up Pages
+        if: hashFiles('_site/feed.xml') != ''
+        uses: actions/configure-pages@v5
+      - name: Upload artifact
+        if: hashFiles('_site/feed.xml') != ''
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: "_site/"
+          # One name per attempt: in a re-run, the artifact of the earlier
+          # attempt still exists, and two with the same name make the deploy
+          # fail (actions/deploy-pages#338)
+          name: github-pages-${{ github.run_attempt }}
+      - name: Deploy to GitHub Pages
+        id: deployment
+        if: hashFiles('_site/feed.xml') != ''
+        uses: actions/deploy-pages@v4
+        with:
+          artifact_name: github-pages-${{ github.run_attempt }}
+      - name: Fail if posts were not sent
+        if: steps.publish.outcome == 'failure'
         run: |
-          # The first push of a branch has no previous commit:
-          # compare with git's empty tree instead
-          if [[ "$BEFORE" =~ ^0+$ ]]; then
-            BEFORE=$(git hash-object -t tree /dev/null)
-          fi
-          # New posts = files added to posts/ (A) or moved into posts/ from
-          # outside, i.e. from drafts/ (R). A rename inside posts/ does not count.
-          new_posts=$(git diff --name-status -M "$BEFORE" "$GITHUB_SHA" -- posts drafts |
-            awk -F'\t' '($1 == "A" && $2 ~ /^posts\//) ||
-                        ($1 ~ /^R/ && $2 !~ /^posts\// && $3 ~ /^posts\//) { print $NF }')
-          if [ -n "$new_posts" ]; then
-            python3 build.py --post $new_posts
-          else
-            echo "No new posts"
-          fi
+          echo "The step 'Send new posts to Telegram and build the site' failed: see its log."
+          echo "Posts that a Telegram error kept from going out are tried again on the next run;"
+          echo "any other error stops every run until it is fixed."
+          exit 1

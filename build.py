@@ -2,15 +2,20 @@
 new posts to Telegram.
 
 Usage:
-  python3 build.py                     build _site/ (feed.xml, images/)
+  python3 build.py                     build _site/ (feed.xml, images/) with
+                                       the posts whose date has come
+  python3 build.py --publish           send the posts whose date has come and
+                                       that are not in the feed on the site yet,
+                                       then build _site/ (used by the workflow)
   python3 build.py --post FILE.md ...  send the given posts to Telegram
   python3 build.py --check FILE.md ... check posts or drafts before publishing:
                                        print the Telegram text and its length
 
-Each published post is a file posts/YYYY-MM-DD-slug.md. Its first line is
-"# Title"; the rest is plain Markdown. Images live in images/ and are written
-as ![description](../images/photo.jpg): the relative path works both in the
-GitHub preview and when sending to Telegram. The first image of a post
+Each published post is a file posts/YYYY-MM-DD-slug.md. The date is the day
+the post goes out: until then it is neither sent nor in the feed. Its first
+line is "# Title"; the rest is plain Markdown. Images live in images/ and are
+written as ![description](../images/photo.jpg): the relative path works both
+in the GitHub preview and when sending to Telegram. The first image of a post
 becomes the photo of the Telegram message.
 Drafts live in drafts/ and are never published.
 """
@@ -23,12 +28,18 @@ import re
 import shutil
 import subprocess
 import sys
+import urllib.request
+import xml.etree.ElementTree as ET
 from html.parser import HTMLParser
 from zoneinfo import ZoneInfo
 
 import markdown
 
 BASE_URL = "https://electricant.github.io/pometki/"
+# The feed on the site, read back by --publish as the record of the posts
+# that have gone out
+FEED_URL = BASE_URL + "feed.xml"
+# Dates of posts are days in Rome
 TIMEZONE = ZoneInfo("Europe/Rome")
 
 # Shown on the page and in the feed; the content is in Italian
@@ -160,9 +171,14 @@ def read_post(path, require_date=True):
 
 
 def all_posts():
-    """All published posts, newest first."""
+    """All posts in posts/, including those whose date has not come yet,
+    newest first."""
     posts = [read_post(p) for p in pathlib.Path("posts").glob("*.md")]
     return sorted(posts, key=lambda p: p["slug"], reverse=True)
+
+
+def today():
+    return datetime.datetime.now(TIMEZONE).date()
 
 
 def post_html(post):
@@ -171,8 +187,8 @@ def post_html(post):
     return post["html"].replace('src="../images/', f'src="{BASE_URL}images/')
 
 
-def build():
-    posts = all_posts()
+def build(posts):
+    """Build _site/: the images, and a feed with the given posts."""
     shutil.rmtree(OUTPUT_DIR, ignore_errors=True)
     shutil.copytree("images", OUTPUT_DIR / "images")
 
@@ -203,6 +219,10 @@ def telegram_length(text):
     return len(visible.encode("utf-16-le")) // 2
 
 
+class PostError(Exception):
+    """A post that cannot be sent as it is."""
+
+
 def send_to_telegram(path, check=False):
     """Send a post to Telegram. With check=True, only verify it: print the
     text and its length against the limit, and send nothing."""
@@ -218,19 +238,21 @@ def send_to_telegram(path, check=False):
         print(f"\n{path}: {length} of {limit} characters"
               + (", with photo" if parser.image else ", no photo"))
     if length > limit:
-        sys.exit(f"{path}: text is {length} characters, limit is {limit}")
+        raise PostError(f"{path}: text is {length} characters, limit is {limit}")
     if check:
         if parser.image:
             photo = post["path"].parent / parser.image
             if not photo.is_file():
-                sys.exit(f"{path}: image not found: {photo}")
+                raise PostError(f"{path}: image not found: {photo}")
         print("OK: the post can be published")
         return
 
     api = f"https://api.telegram.org/bot{os.environ.get('TG_TOKEN', '')}/"
     # --form-string sends values literally: with -F a value starting with
     # "<" or "@" would be read as a file name
-    cmd = ["curl", "-sS", "--fail",
+    # --max-time: a request that hangs would otherwise hold the run until
+    # GitHub cancels it, before the feed records the posts already sent
+    cmd = ["curl", "-sS", "--fail", "--max-time", "120",
            "--form-string", f"chat_id={os.environ.get('TG_CHAT', '')}",
            "--form-string", "parse_mode=HTML"]
     if parser.image:
@@ -241,18 +263,89 @@ def send_to_telegram(path, check=False):
         cmd += ["--form-string", f"text={text}", api + "sendMessage"]
 
     if os.environ.get("DRY_RUN"):
-        print(cmd[3:-1])
+        # The form fields: without curl's options and the URL, which holds
+        # the bot token
+        print(cmd[5:-1])
     else:
         subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL)
         print(f"Sent {path}")
 
 
+def published_feed():
+    """Slug -> title of each post in the feed on the site, i.e. of each post
+    that has gone out. Stop if the feed cannot be read: without it every post
+    would look new and be sent again."""
+    try:
+        with urllib.request.urlopen(FEED_URL, timeout=60) as response:
+            items = ET.fromstring(response.read()).findall("channel/item")
+    except (OSError, ET.ParseError) as error:
+        sys.exit(f"Cannot read {FEED_URL}, nothing sent: {error}")
+    if not items:
+        sys.exit(f"{FEED_URL} lists no posts, nothing sent: "
+                 "every post would be sent again")
+    return {item.findtext("guid"): item.findtext("title") for item in items}
+
+
+def publish():
+    """Send to Telegram, oldest first, the posts whose date has come and that
+    are not in the feed on the site, then build _site/ with the posts in that
+    feed plus the ones just sent. Deploying _site/ records them as sent.
+
+    If a post cannot be sent, stop there, but still build _site/: the posts
+    sent before it get recorded, and it and the ones after it are tried again
+    on the next run. The exit status is 1 in that case too.
+    """
+    published = published_feed()
+    posts = all_posts()
+
+    # A post renamed after it went out would look new and be sent again.
+    # Its old name is still in the feed but no longer in posts/: stop if a
+    # post that is not in the feed has the title of one of those.
+    slugs = {p["slug"] for p in posts}
+    gone = {title: slug for slug, title in published.items() if slug not in slugs}
+    for p in posts:
+        if p["slug"] not in published and p["title"] in gone:
+            sys.exit(f"{p['path']}: same title as {gone[p['title']]}, which has "
+                     "gone out and is no longer in posts/. If the post was "
+                     "renamed, give it back its old name; if it is a new post, "
+                     "change its title. Nothing sent.")
+
+    date = today()
+    new = [p for p in reversed(posts)
+           if p["slug"] not in published and p["date"] <= date]
+    if not new:
+        print("No new posts")
+    sent = set()
+    error = None
+    for p in new:
+        try:
+            send_to_telegram(p["path"])
+        except PostError as e:
+            error = str(e)
+            break
+        except subprocess.CalledProcessError as e:
+            # Not str(e): it contains the URL, and so the bot token
+            error = f"{p['path']}: Telegram request failed (curl exit status {e.returncode})"
+            break
+        sent.add(p["slug"])
+
+    build([p for p in posts if p["slug"] in published or p["slug"] in sent])
+    if error:
+        unsent = " ".join(str(p["path"]) for p in new if p["slug"] not in sent)
+        sys.exit(f"{error}\nNot sent, to be tried again on the next run: {unsent}")
+
+
 if __name__ == "__main__":
-    if sys.argv[1:2] == ["--post"]:
-        for file in sys.argv[2:]:
-            send_to_telegram(file)
-    elif sys.argv[1:2] == ["--check"]:
-        for file in sys.argv[2:]:
-            send_to_telegram(file, check=True)
-    else:
-        build()
+    try:
+        if sys.argv[1:2] == ["--post"]:
+            for file in sys.argv[2:]:
+                send_to_telegram(file)
+        elif sys.argv[1:2] == ["--check"]:
+            for file in sys.argv[2:]:
+                send_to_telegram(file, check=True)
+        elif sys.argv[1:2] == ["--publish"]:
+            publish()
+        else:
+            build([p for p in all_posts() if p["date"] <= today()])
+    except PostError as error:
+        sys.exit(str(error))
