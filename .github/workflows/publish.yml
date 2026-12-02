@@ -10,10 +10,14 @@ on:
     # A push that only touches drafts publishes nothing
     paths-ignore: ["drafts/**"]
   schedule:
-    # In UTC: 06:58 in Rome in winter
-    - cron: "58 5 * * *"
-    # In UTC: 06:58 in Rome in summer
-    #- cron: "58 4 * * *"
+    - cron: '58 6 * * *'
+      timezone: "Europe/Rome"
+    # Test
+    - cron: '58 8 * * *'
+      timezone: "Europe/Rome"
+    # Test: control, away from the hour
+    - cron: '45 8 * * *'
+      timezone: "Europe/Rome"
   # "Run workflow" button in the Actions tab, to try again without pushing
   workflow_dispatch:
 
