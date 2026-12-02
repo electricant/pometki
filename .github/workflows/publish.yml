@@ -1,7 +1,9 @@
-# On every push to master and every day at 05:58 UTC: send to Telegram the
-# posts in posts/ whose date has come and that have not gone out yet, then
-# build the site and deploy it to GitHub Pages. The feed on the site is the
-# record of the posts that have gone out (see publish() in build.py).
+# On every push to master, and when started with "Run workflow" in the
+# Actions tab or by run-workflow.sh (every morning: see "Daily run" in the
+# README): send to Telegram the posts in posts/ whose date has come and that
+# have not gone out yet, then build the site and deploy it to GitHub Pages.
+# The feed on the site is the record of the posts that have gone out (see
+# publish() in build.py).
 name: Publish
 
 on:
@@ -9,16 +11,8 @@ on:
     branches: ["main", "master"]
     # A push that only touches drafts publishes nothing
     paths-ignore: ["drafts/**"]
-  schedule:
-    - cron: '58 6 * * *'
-      timezone: "Europe/Rome"
-    # Test
-    - cron: '58 9 * * *'
-      timezone: "Europe/Rome"
-    # Test: control, away from the hour
-    - cron: '45 9 * * *'
-      timezone: "Europe/Rome"
-  # "Run workflow" button in the Actions tab, to try again without pushing
+  # "Run workflow" button in the Actions tab, and run-workflow.sh. There is no
+  # schedule: GitHub never started the workflow from one (December 2026)
   workflow_dispatch:
 
 permissions:
