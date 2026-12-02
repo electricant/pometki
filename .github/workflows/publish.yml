@@ -13,10 +13,10 @@ on:
     - cron: '58 6 * * *'
       timezone: "Europe/Rome"
     # Test
-    - cron: '58 8 * * *'
+    - cron: '58 9 * * *'
       timezone: "Europe/Rome"
     # Test: control, away from the hour
-    - cron: '45 8 * * *'
+    - cron: '45 9 * * *'
       timezone: "Europe/Rome"
   # "Run workflow" button in the Actions tab, to try again without pushing
   workflow_dispatch:
