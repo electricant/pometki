@@ -1,6 +1,6 @@
 # La Porta ferrea di Antiochia
 
-![image description](../images/Iron_Gate_Antioch_Cross_Section.png)
+![sezione della diga](../images/Iron_Gate_Antioch_Cross_Section.png)
 
 La Porta ferrea è una diga del VI secolo situata a est di Antiochia, in Turchia.
 È la diga ad arco più antica ancora esistente. All'epoca fungeva da acquedotto,
