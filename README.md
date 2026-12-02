@@ -11,16 +11,13 @@ Telegram channel <https://t.me/+pm5yqpHBmiFjYTI8>.
 - `drafts/`: work in progress, never published.
 - `posts/`: published posts, named `YYYY-MM-DD-slug.md`. The date is the day
   the post goes out; it is shown in the feed and sets the order of the posts.
-  The date must be followed by `-`, not by `_` or any other character: a file
-  in `posts/` named otherwise stops every run, without sending anything, until
-  it is renamed. `--check` reports it.
+  **NOTE:** The date must be followed by `-`.
 - `images/`: pictures, referenced from posts as `../images/name.jpg`.
 - `build.py`: builds `_site/` (the feed and the images) and sends posts to
   Telegram.
 - `.github/workflows/publish.yml`: runs on every push to `master`, and when
   started with "Run workflow" in the Actions tab or by `run-workflow.sh`.
-- `run-workflow.sh`: starts the workflow; a timer runs it every morning (see
-  "Daily run").
+- `run-workflow.sh`: starts the workflow manually.
 
 ## Post format
 
@@ -35,26 +32,26 @@ list and a numbered list must be separated by a line of text, or they merge.
 
 ## Publishing
 
-1. Write in `drafts/` and check the result in the GitHub preview.
+1. Write in `drafts/` and check the result with `build.py --check drafts/YYYY-MM-DD-slug.md`
 2. Move it into `posts/` with the date it should go out:
-   `git mv drafts/slug.md posts/YYYY-MM-DD-slug.md`
+   `git mv drafts/YYYY-MM-DD-slug.md posts/YYYY-MM-DD-slug.md`
    (in the GitHub web editor, rename the file to `../posts/YYYY-MM-DD-slug.md`).
 3. Commit and push to `master`. A post dated today or earlier is sent right
    away. A post with a later date waits for the first run on its date or
-   later: normally the daily run at 06:58 in Rome (see "Daily run"). Until
-   then it is not in the feed either.
+   later. Until then it is not in the feed either.
 
-The feed on the site is the record of the posts that have gone out: each run
-sends the posts whose date has come and that are not in
-<https://electricant.github.io/pometki/feed.xml>, then deploys a feed that
-includes them. So:
+The feed on the site is the record of the posts that have gone out and is available
+at <https://electricant.github.io/pometki/feed.xml>.
 
-- To postpone or cancel a post that has not gone out, change its date or move
-  it back to `drafts/`.
-- Once a post has gone out, do not rename it, change its date or remove it
-  from `posts/`. A post that is not in the feed counts as new: if it comes
-  back, under any name, it is sent again. Only a rename made within a single
-  push is caught: if the title is unchanged, the workflow stops with an error.
+To postpone or cancel a post that has **not** gone out, change its date or move
+it back to `drafts/`.
+
+### Caveats
+
+- Once a post has gone out, do not rename it, change its date or remove it from
+  `posts/`. A post that is not in the feed counts as new: if it comes back,
+  under any name, it is sent again. Only a rename made within a single push is
+  caught: if the title is unchanged, the workflow stops with an error.
 - Editing a post that has gone out changes the feed, not the Telegram message.
 - If a post cannot be sent, the run fails and the next one tries again.
   Re-running a failed run is safe, and "Run workflow" in the Actions tab
@@ -70,28 +67,31 @@ GitHub's own schedule (`on: schedule`) never started this workflow: in
 December 2026 five scheduled times went by without a run, also after
 disabling and enabling the workflow. So a Linux machine starts it every
 morning with `run-workflow.sh`, which does what "Run workflow" in the Actions
-tab does. A run sends only the posts whose date has come and that are not in
-the feed, so an extra run does no harm. If the machine is off, the posts wait
-for the next run.
+tab does.
 
 1. In GitHub, create a token: Settings, Developer settings, Personal access
    tokens, Fine-grained tokens. Repository access: only `pometki`.
    Permissions: Actions, "Read and write", nothing else. With it, the script
    can start, cancel and delete runs of this repository, but not change its
    files. Note when it expires: from then on every call fails.
-2. On the machine, save the token in a file only you can read. Pasted at the
-   prompt, it stays out of the shell history:
+2. On the machine, save the token in a file only you can read. The file is
+   a curl header: one line, `Authorization: Bearer <token>`, not the token
+   alone. Pasted at the prompt, the token stays out of the shell history:
 
        ( umask 077; mkdir -p ~/.config/pometki
          printf 'Token: '; stty -echo; read -r t; stty echo; echo
          printf 'Authorization: Bearer %s\n' "$t" > ~/.config/pometki/auth-header )
 
+   To check the file without showing the token:
+   `sed -E 's/github_pat_[A-Za-z0-9_]+/<token>/' ~/.config/pometki/auth-header`
+   prints `Authorization: Bearer <token>`.
+
 3. Clone the repository on the machine, here in `~/pometki`, and test:
    `~/pometki/run-workflow.sh` prints `HTTP 204`, and a run started by
    "workflow_dispatch" appears in the Actions tab. A failed call prints
    GitHub's error (for example `Bad credentials`) and exits with 1.
-4. Create the timer, which runs at 06:58 in Rome also in summer, whatever the
-   time zone of the machine. In `~/.config/systemd/user/pometki-daily.service`:
+4. Create the timer, which runs at 06:58 in Rome.
+   In `~/.config/systemd/user/pometki-daily.service`:
 
        [Unit]
        Description=Start the Publish workflow of pometki
