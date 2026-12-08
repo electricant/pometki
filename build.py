@@ -143,7 +143,9 @@ class TelegramHTML(HTMLParser):
         # Newlines between blocks are only formatting of the HTML source
         if "\n" in data and not data.strip():
             return
-        text = data.replace("\n", " ")
+        # The newline and the spaces around it become a single space:
+        # markdown keeps the spaces before a wrapped line
+        text = re.sub(r"[ \t]*\n[ \t]*", " ", data)
         # Markdown writes a newline after <br />: do not turn it into a space
         if self.parts[-1:] == ["\n"]:
             text = text.lstrip()
